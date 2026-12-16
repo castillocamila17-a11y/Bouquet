@@ -188,10 +188,39 @@ button{font-family:inherit;}
             <input type="file" id="import-file" accept=".json,.csv,application/json,text/csv,text/plain" style="display:none;" onchange="importBackup(this)"/>
           </div>
         </div>
+        <div class="profile-card" id="drive-card">
+          <div class="ptitle">Google Drive</div>
+          <div id="drive-connected" style="display:none;">
+            <div class="ptext" id="drive-status"></div>
+            <div class="btn-stack">
+              <button class="save-btn" id="drive-sync-btn" onclick="syncToDrive(true)"><i class="ti ti-brand-google-drive" style="font-style:normal;"></i> Back up to Drive now</button>
+              <button class="ghost-btn" onclick="restoreFromDrive()"><i class="ti ti-cloud-download"></i> Restore from Drive</button>
+              <button class="ghost-btn" onclick="disconnectDrive()" style="border:none;color:var(--textlight);min-height:40px;">Disconnect</button>
+            </div>
+          </div>
+          <div id="drive-setup">
+            <div class="ptext">Back up automatically to a <b>Bouquet backups</b> folder in your Google Drive, which includes a <b>Bouquet wines</b> spreadsheet you can browse. It needs a one-time setup on a computer (about 5 minutes) that gives you a web app URL and a secret key.</div>
+            <details style="margin-bottom:14px;">
+              <summary style="font-size:14px;color:var(--burg);cursor:pointer;margin-bottom:8px;">How to set it up</summary>
+              <ol class="ptext" style="padding-left:18px;margin-bottom:0;">
+                <li>On a computer, go to <b>script.google.com</b> and create a <b>New project</b>.</li>
+                <li>Paste in the code from <b>drive-backup/Code.gs</b> in the Bouquet GitHub repo. On the first line, change <b>CHANGE-ME</b> to a long secret of your own.</li>
+                <li>Choose the <b>testSetup</b> function and press <b>Run</b>. Allow access when Google asks. Because this is your own script, click <i>Advanced → Go to project</i>.</li>
+                <li><b>Deploy → New deployment → Web app</b>. Set <i>Execute as: Me</i> and <i>Who has access: Anyone</i>. Then copy the web app URL.</li>
+                <li>Paste the URL and your secret below.</li>
+              </ol>
+            </details>
+            <div class="btn-stack">
+              <input type="url" class="finput" id="drive-url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" autocapitalize="off" spellcheck="false"/>
+              <input type="password" class="finput" id="drive-secret" placeholder="Secret key" autocomplete="off"/>
+              <button class="save-btn" id="drive-connect-btn" onclick="connectDrive()"><i class="ti ti-brand-google-drive" style="font-style:normal;"></i> Connect Google Drive</button>
+            </div>
+          </div>
+        </div>
         <div class="profile-card">
           <div class="ptitle">Good to know</div>
           <div class="ptext" style="margin-bottom:0;">
-            Your wines are stored in this browser on this phone, not online. Export a backup now and then and save it to Files or iCloud Drive.
+            Your wines are stored in this browser on this phone. With Google Drive connected, every change is copied there a few seconds later. Without it, export a backup now and then and save it to Files, iCloud Drive or Google Drive.
             If you clear Safari's website data or delete the home-screen app, you can bring everything back with <b>Import</b>.
             Import also accepts a CSV of the <b>wines</b> table exported from your old Supabase project. Wines that are already here are skipped.
           </div>
@@ -314,6 +343,7 @@ function loadWines() {
 function persist() {
   try {
     localStorage.setItem(STORE_KEY, JSON.stringify(wines));
+    markDirty();
     return true;
   } catch (e) {
     console.error('Could not save wines', e);
@@ -549,12 +579,14 @@ function deleteWine() {
 
 // ── Backup: export / import ───────────────────────────────────
 function lastBackup() {
-  const v = localStorage.getItem(BACKUP_KEY);
-  return v ? new Date(v) : null;
+  const times = [localStorage.getItem(BACKUP_KEY), driveCfg()?.lastSync].filter(Boolean).map(v => new Date(v).getTime());
+  return times.length ? new Date(Math.max(...times)) : null;
 }
 
 function backupIsStale() {
   if (!wines.length) return false;
+  const cfg = driveCfg();
+  if (cfg) return !!cfg.lastError;
   const last = lastBackup();
   if (!last) return wines.length >= 3;
   const changed = wines.some(w => (w.updated_at || w.created_at || '') > last.toISOString());
@@ -572,6 +604,7 @@ function renderBackupStatus() {
     `You have <b>${n}</b> wine${n===1?'':'s'} saved. ` +
     (last ? `Last backup: <b>${last.toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'})}</b>.`
           : `You haven't made a backup yet.`);
+  renderDrive();
   updateBackupDot();
 }
 
@@ -674,23 +707,177 @@ async function importBackup(input) {
     showToast("That file couldn't be read");
     return;
   }
+  const { added, skipped, failed } = mergeWines(rows);
+  if (failed) return;
+  if (!added) { showToast(skipped ? 'All of those wines are already here' : 'No wines found in that file'); return; }
+  renderList();
+  renderBackupStatus();
+  showToast(`Imported ${added} wine${added===1?'':'s'}` + (skipped ? ` (${skipped} already here)` : ''));
+}
+
+// Adds wines that aren't here yet (matched by id) and saves.
+function mergeWines(rows) {
   const existing = new Set(wines.map(w => w.id));
   let added = 0, skipped = 0;
   const before = wines.slice();
-  for (const r of rows) {
+  for (const r of rows || []) {
     const w = normalizeWine(r || {});
     if (!w) continue;
     if (existing.has(w.id)) { skipped++; continue; }
     existing.add(w.id);
     wines.push(w); added++;
   }
-  if (!added) { showToast(skipped ? 'All of those wines are already here' : 'No wines found in that file'); return; }
+  if (!added) return { added, skipped };
   sortWines();
-  if (!persist()) { wines = before; return; }
-  renderList();
-  renderBackupStatus();
-  showToast(`Imported ${added} wine${added===1?'':'s'}` + (skipped ? ` (${skipped} already here)` : ''));
+  if (!persist()) { wines = before; return { added: 0, skipped, failed: true }; }
+  return { added, skipped };
 }
+
+// The very first version of Bouquet (May 2026) kept wines in localStorage
+// under "bouquet_wines". If any are still on this phone, bring them over once.
+const LEGACY_KEY = 'bouquet_wines';
+function migrateLegacy() {
+  const raw = localStorage.getItem(LEGACY_KEY);
+  if (!raw) return 0;
+  let old;
+  try { old = JSON.parse(raw); } catch (e) { return 0; }
+  if (!Array.isArray(old) || !old.length) return 0;
+  const rows = old.map(w => ({ ...w, id: 'legacy-' + (w.id != null ? w.id : Math.random().toString(36).slice(2)), created_at: w.created_at || w.date }));
+  const { added, failed } = mergeWines(rows);
+  if (failed) return 0;
+  // Keep the original copy (it may hold photos) under a new name instead of deleting it.
+  try { localStorage.setItem(LEGACY_KEY + '.migrated', raw); localStorage.removeItem(LEGACY_KEY); } catch (e) {}
+  return added;
+}
+
+// ── Google Drive backup (via your own Apps Script web app) ────
+const DRIVE_KEY = 'bouquet.drive';
+let driveTimer = null;
+let driveBusy = false;
+
+function driveCfg() {
+  try { return JSON.parse(localStorage.getItem(DRIVE_KEY) || 'null'); } catch (e) { return null; }
+}
+function saveDriveCfg(cfg) {
+  if (cfg) localStorage.setItem(DRIVE_KEY, JSON.stringify(cfg));
+  else localStorage.removeItem(DRIVE_KEY);
+}
+
+function markDirty() {
+  const cfg = driveCfg();
+  if (!cfg) return;
+  cfg.dirty = true;
+  saveDriveCfg(cfg);
+  clearTimeout(driveTimer);
+  driveTimer = setTimeout(() => syncToDrive(false), 2500);
+}
+
+async function driveRequest(cfg, payload) {
+  // text/plain keeps this a "simple" request, which Apps Script accepts from a browser.
+  const res = await fetch(cfg.url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ secret: cfg.secret, ...payload }),
+    redirect: 'follow'
+  });
+  let data;
+  try { data = await res.json(); } catch (e) { throw new Error("Drive didn't answer. Check the web app URL and that access is set to Anyone."); }
+  if (!data.ok) throw new Error(data.error || 'Drive backup failed');
+  return data;
+}
+
+async function syncToDrive(manual) {
+  const cfg = driveCfg();
+  if (!cfg || driveBusy) return;
+  if (!navigator.onLine) { if (manual) showToast("You're offline. It will back up when you're back online."); return; }
+  driveBusy = true;
+  const btn = document.getElementById('drive-sync-btn');
+  if (manual) { btn.disabled = true; btn.lastChild.textContent = ' Backing up...'; }
+  try {
+    const data = await driveRequest(cfg, { action: 'save', wines });
+    const now = driveCfg() || cfg;
+    now.lastSync = data.saved_at || new Date().toISOString();
+    now.lastError = null;
+    now.dirty = false;
+    saveDriveCfg(now);
+    if (manual) showToast(`Backed up ${wines.length} wine${wines.length===1?'':'s'} to Drive`);
+  } catch (e) {
+    console.error('Drive sync failed', e);
+    const now = driveCfg() || cfg;
+    now.lastError = e.message;
+    saveDriveCfg(now);
+    if (manual) showToast(e.message);
+  } finally {
+    driveBusy = false;
+    if (manual) { btn.disabled = false; btn.lastChild.textContent = ' Back up to Drive now'; }
+    renderDrive();
+    updateBackupDot();
+  }
+}
+
+async function connectDrive() {
+  const url = document.getElementById('drive-url').value.trim();
+  const secret = document.getElementById('drive-secret').value.trim();
+  if (!/^https:\/\/script\.google(usercontent)?\.com\//.test(url)) { showToast('Paste the web app URL from Apps Script'); return; }
+  if (!secret) { showToast('Enter your secret key'); return; }
+  const btn = document.getElementById('drive-connect-btn');
+  btn.disabled = true; btn.lastChild.textContent = ' Connecting...';
+  const cfg = { url, secret, dirty: true };
+  try {
+    const remote = await driveRequest(cfg, { action: 'load' });
+    saveDriveCfg(cfg);
+    // If Drive already has wines (e.g. a reinstall), pull in any that aren't here.
+    const { added } = mergeWines(remote.wines || []);
+    if (added) renderList();
+    document.getElementById('drive-secret').value = '';
+    showToast(added ? `Connected. Restored ${added} wine${added===1?'':'s'} from Drive` : 'Google Drive connected');
+    await syncToDrive(false);
+  } catch (e) {
+    console.error('Drive connect failed', e);
+    showToast(e.message);
+  } finally {
+    btn.disabled = false; btn.lastChild.textContent = ' Connect Google Drive';
+    renderDrive();
+  }
+}
+
+async function restoreFromDrive() {
+  const cfg = driveCfg();
+  if (!cfg) return;
+  try {
+    const remote = await driveRequest(cfg, { action: 'load' });
+    const { added, skipped } = mergeWines(remote.wines || []);
+    renderList(); renderBackupStatus();
+    showToast(added ? `Restored ${added} wine${added===1?'':'s'} from Drive` : (skipped ? 'Everything on Drive is already here' : 'No backup on Drive yet'));
+  } catch (e) {
+    showToast(e.message);
+  }
+}
+
+function disconnectDrive() {
+  saveDriveCfg(null);
+  renderDrive();
+  updateBackupDot();
+  showToast('Google Drive disconnected. Your backups stay in Drive.');
+}
+
+function renderDrive() {
+  const cfg = driveCfg();
+  document.getElementById('drive-connected').style.display = cfg ? 'block' : 'none';
+  document.getElementById('drive-setup').style.display = cfg ? 'none' : 'block';
+  if (!cfg) return;
+  const when = cfg.lastSync ? new Date(cfg.lastSync).toLocaleString(undefined,{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}) : null;
+  document.getElementById('drive-status').innerHTML =
+    (cfg.lastError ? `<span style="color:var(--burg);">Last backup failed: ${esc(cfg.lastError)}</span><br/>` : '') +
+    (when ? `Connected. Last backed up <b>${when}</b>.` : 'Connected. Not backed up yet.') +
+    (cfg.dirty ? ' Some changes are waiting to be backed up.' : ' Changes back up automatically.');
+}
+
+// Retry pending changes when the app comes back online or to the foreground.
+window.addEventListener('online', () => { if (driveCfg()?.dirty) syncToDrive(false); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && driveCfg()?.dirty) syncToDrive(false);
+});
 
 // ── Misc ──────────────────────────────────────────────────────
 let toastTimer = null;
@@ -707,8 +894,11 @@ window.addEventListener('storage', e => {
 });
 
 loadWines();
+const recovered = migrateLegacy();
 renderList();
 updateBackupDot();
+if (recovered) showToast(`Found ${recovered} wine${recovered===1?'':'s'} from an earlier version of Bouquet`);
+if (driveCfg()?.dirty) syncToDrive(false);
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', ()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));

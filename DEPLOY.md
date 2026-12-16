@@ -48,6 +48,9 @@ phone (localStorage), not on a server. Use the **Backup** tab to export a JSON
 file now and then (save it to Files / iCloud Drive), and **Import** to restore it.
 Import also accepts a CSV export of the old Supabase `wines` table.
 
+For automatic backups to Google Drive (including a spreadsheet of your wines),
+see [drive-backup/README.md](drive-backup/README.md).
+
 ---
 
 ## Icons (quick option)
