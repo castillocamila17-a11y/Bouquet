@@ -1,8 +1,12 @@
-const CACHE = 'bouquet-v3';
+// Bump this whenever index.html changes so phones pick up the new version.
+const CACHE = 'bouquet-v4';
 const ASSETS = [
   '/',
   '/index.html',
-  '/manifest.json'
+  '/manifest.json',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/apple-touch-icon.png'
 ];
 
 self.addEventListener('install', e => {
@@ -19,17 +23,33 @@ self.addEventListener('activate', e => {
   );
 });
 
+function putInCache(req, res) {
+  // Opaque responses come from cross-origin CDNs (fonts, icons, Chart.js).
+  if (res && (res.ok || res.type === 'opaque')) {
+    const clone = res.clone();
+    caches.open(CACHE).then(c => c.put(req, clone));
+  }
+  return res;
+}
+
 self.addEventListener('fetch', e => {
-  if (e.request.method !== 'GET') return;
+  const req = e.request;
+  if (req.method !== 'GET') return;
+
+  // The page itself: try the network first so updates show up, fall back to cache offline.
+  if (req.mode === 'navigate') {
+    e.respondWith(
+      fetch(req)
+        .then(res => putInCache('/index.html', res))
+        .catch(() => caches.match('/index.html').then(r => r || caches.match('/')))
+    );
+    return;
+  }
+
+  // Everything else: serve from cache, refresh in the background.
   e.respondWith(
-    caches.match(e.request).then(cached => {
-      const fresh = fetch(e.request).then(res => {
-        if (res.ok) {
-          const clone = res.clone();
-          caches.open(CACHE).then(c => c.put(e.request, clone));
-        }
-        return res;
-      });
+    caches.match(req).then(cached => {
+      const fresh = fetch(req).then(res => putInCache(req, res)).catch(() => cached);
       return cached || fresh;
     })
   );
