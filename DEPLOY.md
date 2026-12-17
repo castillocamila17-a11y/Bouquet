@@ -42,9 +42,14 @@ You also need two icon images (see step 3 below).
 4. Name it "Bouquet" → tap Add
 5. The app icon appears on your home screen and opens full-screen, no browser chrome
 
-## Sharing with friends
-Just send them the URL — same steps above to install on their phones.
-Each person's wine data is stored locally on their own device.
+## Your data
+Bouquet is a personal app with no login. Wines are saved in the browser on your
+phone (localStorage), not on a server. Use the **Backup** tab to export a JSON
+file now and then (save it to Files / iCloud Drive), and **Import** to restore it.
+Import also accepts a CSV export of the old Supabase `wines` table.
+
+For automatic backups to Google Drive (including a spreadsheet of your wines),
+see [drive-backup/README.md](drive-backup/README.md).
 
 ---
 
@@ -53,13 +58,6 @@ If you don't have icons yet, create simple burgundy square images with a wine gl
 - Use canva.com → create a 512×512 design → burgundy background + white wine glass icon
 - Export as PNG, resize to 192×192 for the second icon
 - Name them `icon-192.png` and `icon-512.png`
-
----
-
-## Current limitations (v1)
-Wine entries are saved to each user's device (localStorage).
-For shared social features — seeing friends' wines, profiles, etc. — a backend
-database is needed (Supabase is a good free option). That's the next build step.
 
 ---
 
