@@ -1,5 +1,5 @@
 // Bump this whenever index.html changes so phones pick up the new version.
-const CACHE = 'bouquet-v5';
+const CACHE = 'bouquet-v6';
 const ASSETS = [
   '/',
   '/index.html',
