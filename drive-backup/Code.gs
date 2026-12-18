@@ -1,7 +1,7 @@
 // Bouquet → Google Drive backup
 // Paste this into a new project at script.google.com. Setup steps are in README.md next to this file.
 
-const SECRET = 'CHANGE-ME';          // ← change to a long secret, and enter the same one in Bouquet
+const SECRET = 'Lunamocha17';          // ← change to a long secret, and enter the same one in Bouquet
 const FOLDER_NAME = 'Bouquet backups';
 const SHEET_NAME = 'Bouquet wines';
 const KEEP_DAILY = 30;               // how many dated snapshot files to keep
